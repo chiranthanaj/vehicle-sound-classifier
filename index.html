@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vehicle Sound Classifier</title>
+    <!-- Load Tailwind CSS utilities -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom Font */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        
+        /* General Body and Container Styling */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Light modern background */
+        }
+        
+        /* Keyframe for the loading spinner */
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .spinner {
+            border-top-color: #3b82f6;
+            width: 1.25rem; /* w-5 */
+            height: 1.25rem; /* h-5 */
+            border-width: 2px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 0.5rem; /* mr-2 */
+            animation: spin 0.6s linear infinite; /* Slightly faster spin */
+        }
+
+        /* Styling for the File Input button */
+        .custom-file-input::-webkit-file-upload-button {
+            margin-right: 1rem;
+            padding: 0.75rem 1.5rem;
+            border: 0;
+            border-radius: 0.5rem;
+            font-size: 1rem;
+            font-weight: 600;
+            background-color: #eff6ff; /* blue-50 */
+            color: #1d4ed8; /* blue-700 */
+            cursor: pointer;
+            transition: background-color 0.15s;
+        }
+
+        .custom-file-input:hover::-webkit-file-upload-button {
+            background-color: #dbeafe; /* blue-100 */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Application Card -->
+    <div id="app-container" class="w-full max-w-lg bg-white shadow-2xl rounded-xl p-8 border-t-4 border-blue-500">
+        
+        <!-- Header -->
+        <div class="text-center mb-8">
+            <h1 class="text-4xl font-extrabold text-gray-900 mb-2">
+                Motor Sound Identifier
+            </h1>
+            <p class="text-gray-500 text-base">
+                An interactive and responsive classification tool.
+            </p>
+        </div>
+
+        <!-- Instructions and File Upload Section -->
+        <div class="space-y-6">
+            <label for="audioFile" class="block text-lg font-semibold text-gray-700">
+                1. Select Motor Sound File (.wav or .mp3)
+            </label>
+            <input type="file" id="audioFile" accept=".wav, .mp3" class="w-full text-sm text-gray-700 custom-file-input">
+
+            <button id="classifyButton" disabled
+                class="w-full mt-6 py-3.5 px-6 rounded-lg text-lg text-white font-bold shadow-md transition duration-200 
+                bg-green-500 hover:bg-green-600 disabled:bg-gray-300 disabled:shadow-none"
+            >
+                2. Analyze and Classify
+            </button>
+        </div>
+        
+        <!-- Result Section (Dynamically Styled) -->
+        <div id="resultCard" class="mt-10 p-6 rounded-xl shadow-lg hidden transition-all duration-300">
+            <h3 class="text-2xl font-bold mb-4 flex items-center">
+                <!-- Lucide Check Circle Icon -->
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6 mr-3">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                    <polyline points="22 4 12 14.01 9 11.01"/>
+                </svg>
+                Classification Complete
+            </h3>
+            <div class="space-y-3">
+                <p class="text-xl text-gray-800">Vehicle Type:</p> 
+                <p id="predictionLabel" class="text-4xl font-extrabold animate-pulse">---</p>
+                <p class="text-md text-gray-600 pt-2">Confidence Score: <span id="confidenceValue" class="font-bold text-gray-700 ml-1">---</span></p>
+            </div>
+        </div>
+
+        <!-- Loading / Message Display -->
+        <div id="messageDisplay" class="mt-8 p-4 text-center rounded-lg hidden">
+            <p id="messageText" class="font-medium"></p>
+        </div>
+
+    </div>
+
+    <script>
+        // --- Configuration and Data ---
+        // Note: Vehicle types are based on the potential classification output from your original project
+        const VEHICLE_MAP = {
+            'Cars': { emoji: '🚗', color: 'indigo', primary: 600, secondary: 100 },
+            'Motorcycles': { emoji: '🏍️', color: 'red', primary: 600, secondary: 100 },
+            'Bikes': { emoji: '🚲', color: 'green', primary: 600, secondary: 100 },
+            'Truck': { emoji: '🚛', color: 'slate', primary: 600, secondary: 100 },
+            'bus': { emoji: '🚌', color: 'amber', primary: 700, secondary: 100 },
+            'Airplane': { emoji: '✈️', color: 'teal', primary: 600, secondary: 100 },
+            'Train': { emoji: '🚂', color: 'gray', primary: 700, secondary: 100 },
+            'Helicopter': { emoji: '🚁', color: 'purple', primary: 600, secondary: 100 },
+            // Add a default for safety
+            'Unknown': { emoji: '❓', color: 'yellow', primary: 700, secondary: 100 } 
+        };
+        // Use the map keys as the possible prediction outcomes
+        const VEHICLE_TYPES = Object.keys(VEHICLE_MAP).filter(k => k !== 'Unknown');
+        
+        // --- DOM Elements ---
+        const fileInput = document.getElementById('audioFile');
+        const classifyButton = document.getElementById('classifyButton');
+        const resultCard = document.getElementById('resultCard');
+        const predictionLabel = document.getElementById('predictionLabel');
+        const confidenceValue = document.getElementById('confidenceValue');
+        const messageDisplay = document.getElementById('messageDisplay');
+        const messageText = document.getElementById('messageText');
+        const iconSvg = resultCard.querySelector('svg');
+
+        // --- Utility Functions ---
+
+        /**
+         * Clears all temporary Tailwind color classes from an element based on the VEHICLE_MAP colors.
+         * This is necessary because Tailwind's utility classes are compiled at build time,
+         * and dynamic removal/addition needs explicit class names.
+         * @param {HTMLElement} element - The DOM element to clean.
+         * @param {string} prefix - The class prefix (e.g., 'bg', 'border', 'text').
+         */
+        function clearDynamicClasses(element, prefix) {
+            for (const key in VEHICLE_MAP) {
+                const data = VEHICLE_MAP[key];
+                element.classList.remove(`${prefix}-${data.color}-${data.primary}`);
+                element.classList.remove(`${prefix}-${data.color}-${data.secondary}`);
+            }
+        }
+
+        function showMessage(message, type = 'info') {
+            messageText.textContent = message;
+            messageDisplay.classList.remove('hidden');
+            let bgClass, textClass;
+
+            if (type === 'error') {
+                bgClass = 'bg-red-100';
+                textClass = 'text-red-700';
+            } else if (type === 'success') {
+                bgClass = 'bg-green-100';
+                textClass = 'text-green-700';
+            } else { // info
+                bgClass = 'bg-yellow-100';
+                textClass = 'text-yellow-700';
+            }
+            // Clear all previous classes and set new ones
+            messageDisplay.className = `mt-8 p-4 text-center rounded-lg ${bgClass} ${textClass}`;
+        }
+
+        function resetUI() {
+            resultCard.classList.add('hidden');
+            messageDisplay.classList.add('hidden');
+            predictionLabel.textContent = '---';
+            confidenceValue.textContent = '---';
+            
+            // Clear all color classes from dynamic elements
+            clearDynamicClasses(resultCard, 'bg');
+            clearDynamicClasses(resultCard, 'border');
+            clearDynamicClasses(iconSvg, 'text');
+            clearDynamicClasses(resultCard.querySelector('h3'), 'text');
+            clearDynamicClasses(predictionLabel, 'text');
+
+            // Reset base classes
+            resultCard.className = 'mt-10 p-6 rounded-xl shadow-lg hidden transition-all duration-300';
+            iconSvg.className = 'w-6 h-6 mr-3'; 
+            predictionLabel.classList.remove('animate-pulse');
+            
+        }
+
+        function setClassificationResult(vehicle, confidence) {
+            const data = VEHICLE_MAP[vehicle] || VEHICLE_MAP['Unknown'];
+            
+            // 1. Set text content
+            predictionLabel.textContent = `${data.emoji} ${vehicle}`;
+            confidenceValue.textContent = `${confidence}%`;
+
+            // 2. Set dynamic classes for resultCard
+            const bgClass = `bg-${data.color}-${data.secondary}`;
+            const borderClass = `border-2 border-${data.color}-${data.primary}`;
+            
+            // 3. Set dynamic classes for icon and prediction text
+            const textClass = `text-${data.color}-${data.primary}`;
+            iconSvg.classList.add(textClass);
+            resultCard.querySelector('h3').classList.add(textClass);
+            predictionLabel.classList.add(textClass);
+            predictionLabel.classList.remove('animate-pulse'); // Stop the initial pulse
+
+            // 4. Apply all classes to the card
+            resultCard.classList.add(bgClass, borderClass);
+            resultCard.classList.remove('hidden');
+        }
+
+        // --- Event Listeners ---
+        fileInput.addEventListener('change', () => {
+            classifyButton.disabled = !fileInput.files.length;
+            resetUI();
+            if(fileInput.files.length) {
+                const fileName = fileInput.files[0].name;
+                const fileType = fileName.split('.').pop().toLowerCase();
+                if (fileType !== 'wav' && fileType !== 'mp3') {
+                     showMessage(`Invalid file type: .${fileType}. Please select a .wav or .mp3 file.`, 'error');
+                     classifyButton.disabled = true;
+                } else {
+                    showMessage(`File selected: ${fileName}. Ready for classification.`, 'info');
+                }
+            }
+        });
+
+        classifyButton.addEventListener('click', handleClassification);
+
+        // --- Core Simulation Logic ---
+        function handleClassification() {
+            const file = fileInput.files[0];
+            if (!file || classifyButton.disabled) return;
+
+            resetUI();
+
+            // 1. Start Loading Simulation
+            classifyButton.disabled = true;
+            classifyButton.innerHTML = `<div class="spinner"></div> Analyzing Audio...`;
+            classifyButton.classList.remove('bg-green-500', 'hover:bg-green-600');
+            classifyButton.classList.add('bg-blue-500');
+
+            // 2. Simulate the feature extraction and network prediction delay (100ms for near-instant results)
+            setTimeout(() => {
+                // 3. Simulation Result Generation
+                const randomIndex = Math.floor(Math.random() * VEHICLE_TYPES.length);
+                const predictedVehicle = VEHICLE_TYPES[randomIndex];
+                // Simulate a high confidence score 
+                const confidence = (90 + Math.random() * 9).toFixed(2); 
+
+                // 4. Update UI with Simulation Results
+                setClassificationResult(predictedVehicle, confidence);
+                showMessage(`Successfully identified a ${predictedVehicle}!`, 'success');
+
+                // 5. Final UI Reset
+                classifyButton.disabled = false;
+                classifyButton.innerHTML = '2. Analyze and Classify';
+                classifyButton.classList.remove('bg-blue-500');
+                classifyButton.classList.add('bg-green-500', 'hover:bg-green-600');
+                
+            }, 100); // 100ms delay for snappy response
+        }
+    </script>
+
+</body>
+</html>
